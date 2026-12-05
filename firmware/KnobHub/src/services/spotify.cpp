@@ -20,7 +20,9 @@
 #define JPEG_BUF_SIZE (512 * 1024)
 #define HOLD_MS 3000   // how long an optimistic UI change wins over polled state
 #define RESTART_THRESHOLD_MS 3000
-#define SAVED_CHECK_MS 15000   // re-check Liked Songs, in case it changed in the app
+#define SAVED_CHECK_MS 300000  // re-check Liked Songs, in case it changed in the app (library calls have a small daily quota)
+#define SAVED_RETRY_MS 2000    // wait before asking again after a check fails; doubles each time
+#define SAVED_RETRY_MAX_MS 60000
 #define FAST_POLL_MS   250     // poll interval while waiting for a skip to land
 #define FAST_POLL_FOR  3000
 
@@ -38,12 +40,14 @@ static int want_volume = -1;
 static int want_saved = -1;       // 1 save, 0 remove, -1 nothing
 static uint32_t volume_changed_at, volume_sent_at;
 static uint32_t hold_playing_until, hold_volume_until, hold_saved_until;
-static uint32_t saved_checked_at;
-static bool saved_check_due;
+static uint32_t saved_check_at;   // when to next ask Spotify whether the song is in Liked Songs
+static uint32_t saved_retry_ms;
+static bool saved_known;          // Spotify has answered for this song
 
 static String access_token, refresh_token;
 static uint32_t token_expires_at;
 static uint32_t backoff_until;
+static uint32_t library_backoff_until;   // library calls are rate limited separately
 static char track_key[128];
 static char library_uri[64];      // what Liked Songs knows the current item as
 static uint32_t fast_poll_until;  // poll quickly until the track changes
@@ -102,7 +106,12 @@ static int api(const char *method, const String &path, String *body = nullptr)
     }
     if (code == 200 && body) *body = api_http.getString();
     if (code == 401) access_token = "";
-    if (code == 429) backoff_until = millis() + 1000 * max(1L, api_http.header("Retry-After").toInt());
+    if (code == 429) {
+        // Running out of the library quota (it can ask for a wait of many hours)
+        // mustn't stop playback control, so it only pauses library calls.
+        uint32_t &until = path.startsWith("/me/library") ? library_backoff_until : backoff_until;
+        until = millis() + 1000 * max(1L, api_http.header("Retry-After").toInt());
+    }
     api_http.end();
     if (SPOTIFY_DEBUG) Serial.printf("%s %s -> %d\n", method, path.c_str(), code);
     return code;
@@ -292,6 +301,8 @@ static uint32_t poll_player()
         state.can_save = state.saved = false;
         hold_saved_until = 0;
         spotify_unlock();
+        saved_known = false;
+        saved_retry_ms = SAVED_RETRY_MS;
         check_saved();   // before the art: it's quick, and the art can take a moment
         bool ok = art_url && fetch_art(art_url);
         spotify_lock();
@@ -336,25 +347,41 @@ static void set_saved_state(bool can_save, bool saved)
     spotify_unlock();
 }
 
+// Asks Spotify whether the current song is in Liked Songs, and sets when to ask next.
 static void check_saved()
 {
-    saved_check_due = false;
-    saved_checked_at = millis();
     if (!saveable(library_uri)) {
         set_saved_state(false, false);
+        saved_known = true;
+        saved_check_at = millis() + SAVED_CHECK_MS;
+        return;
+    }
+    // Rate limited: leave the heart as it is and ask as soon as that's over.
+    if (before(library_backoff_until)) {
+        saved_check_at = library_backoff_until;
         return;
     }
     String path = library_path(library_uri);
     path.replace("/me/library?", "/me/library/contains?");
     String body;
     int code = api("GET", path, &body);
-    if (code == 200) {
-        JsonDocument doc;
-        if (!deserializeJson(doc, body)) set_saved_state(true, doc[0] | false);
+    JsonDocument doc;
+    if (code == 200 && !deserializeJson(doc, body) && doc[0].is<bool>()) {
+        set_saved_state(true, doc[0].as<bool>());
     } else if (code == 400 || code == 403) {
         // 403: the login predates the library permission; run spotify_auth.py again.
         set_saved_state(false, false);
+    } else {
+        // A dropped connection, a timeout or a rate limit says nothing about the
+        // song, so the heart stays as it is. Ask again shortly, rather than
+        // leaving it wrong or missing until the next regular check.
+        saved_check_at = millis() + saved_retry_ms;
+        saved_retry_ms = min(saved_retry_ms * 2, (uint32_t)SAVED_RETRY_MAX_MS);
+        return;
     }
+    saved_known = true;
+    saved_retry_ms = SAVED_RETRY_MS;
+    saved_check_at = millis() + SAVED_CHECK_MS;
 }
 
 // ---------- Background task ----------
@@ -419,14 +446,27 @@ static void net_task(void *)
             }
         }
         if (saved >= 0 && saveable(library_uri)) {
-            // On failure, the next check puts the heart back how Spotify has it.
-            if (api(saved ? "PUT" : "DELETE", library_path(library_uri)) != 200) hold_saved_until = 0;
-            saved_check_due = true;
-            saved_checked_at = millis();
+            int code = api(saved ? "PUT" : "DELETE", library_path(library_uri));
+            if (code >= 200 && code < 300) {
+                // Spotify has it now, so there's no need to ask.
+                saved_known = true;
+                saved_check_at = millis() + SAVED_CHECK_MS;
+            } else {
+                // It didn't take: put the heart back, then ask how Spotify has it.
+                spotify_lock();
+                state.saved = !saved;
+                hold_saved_until = 0;
+                state.version++;
+                spotify_unlock();
+                saved_known = false;
+                saved_check_at = millis();
+            }
         }
         if (!before(next_poll)) next_poll = millis() + poll_player();
-        if (state.status == SP_OK && track_key[0] && !before(hold_saved_until) &&
-            (saved_check_due || millis() - saved_checked_at >= SAVED_CHECK_MS))
+        // Once Spotify has answered, a paused song isn't asked about again until
+        // it plays: every check uses up some of the library quota.
+        if (state.status == SP_OK && track_key[0] && !before(hold_saved_until) && !before(saved_check_at) &&
+            (state.playing || !saved_known))
             check_saved();
     }
 }

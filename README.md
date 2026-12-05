@@ -226,8 +226,8 @@ development-mode app is limited to 5 users, which is plenty for your own knob.
 4. Build and upload the firmware again.
 
 Start playing something on any Spotify device and it shows up on the knob.
-The heart turns green when the song is in your Liked Songs. It also picks up
-likes you make in the Spotify app, within about 15 seconds.
+The heart turns green when the song is in your Liked Songs. Likes you make in
+the Spotify app show up within about 5 minutes, or the next time the song plays.
 When Spotify issues a new refresh token, the knob saves it in flash, so you
 only need to log in once.
 
@@ -278,7 +278,7 @@ Without it, PC Stats shows load and memory but no temperatures.
 | Music: "Setup needed" | `secrets.h` is missing or incomplete, or you didn't re-flash after `spotify_auth.py`. |
 | Music: "Spotify login failed" | Run `spotify_auth.py` again and re-flash. |
 | Music: "Nothing playing" | Start playback on any Spotify device. Ads and private sessions also show this. |
-| Music: no heart | Your login predates the Liked Songs permission. Run `spotify_auth.py` again and re-flash. Local files can't be liked, so they never show it. |
+| Music: no heart | Your login predates the Liked Songs permission. Run `spotify_auth.py` again and re-flash. Local files can't be liked, so they never show it. Spotify also limits how often the knob may ask about Liked Songs; over that limit, new songs show no heart until Spotify allows it again. |
 | Discord: "Not set up" | Fill in `discord.json`. |
 | Discord: "Check Discord" | Accept the authorize pop-up in the Discord app. |
 | Discord: "Access denied" | You declined the pop-up. Restart the agent to be asked again. |
