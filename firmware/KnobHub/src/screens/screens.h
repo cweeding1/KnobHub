@@ -1,4 +1,5 @@
 #pragma once
+#include "../services/settings.h"
 // Each *_render function draws into the canvas; loop() adds any notification and pushes the frame.
 
 enum App { APP_HOME, APP_MUSIC, APP_PC, APP_MIXER, APP_VOICE, APP_SETTINGS };
@@ -9,6 +10,7 @@ enum App { APP_HOME, APP_MUSIC, APP_PC, APP_MIXER, APP_VOICE, APP_SETTINGS };
 // Apps on the home carousel, in dial order.
 extern const App HOME_APPS[];
 extern const int HOME_APP_COUNT;
+uint16_t home_app_color(App a);
 
 #define HOME_HIT_NONE 99
 void home_render(int selected);
@@ -50,9 +52,20 @@ void voice_render(int first, VoiceAction action, bool leave_armed);
 
 // ---------- Settings ----------
 
-// page is a Setting from settings.h
-// gauge shows the value's ring, for a moment after the dial turns.
-void settings_render(int page, bool gauge);
+// page is a Setting from settings.h, or the restart page after them.
+// gauge shows the value's ring, for a moment after the dial turns;
+// restart_armed shows the "tap again to restart" state of the restart page.
+#define SETTINGS_PAGE_RESTART SETTING_COUNT
+#define SETTINGS_PAGES        (SETTING_COUNT + 1)
+void settings_render(int page, bool gauge, bool restart_armed);
+
+// ---------- Splash ----------
+
+// The boot animation, t ms in. It lasts SPLASH_MS.
+#define SPLASH_MS 1600
+void splash_render(uint32_t t);
+// How far round the ring the splash has swept at t, 0..1.
+float splash_sweep(uint32_t t);
 
 // ---------- Notifications ----------
 

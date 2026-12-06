@@ -50,6 +50,9 @@ int draw_wrapped(const char *s, const GFXfont *font, int first_baseline, int lin
 // The ring around the edge of the screen, filled clockwise from 12 o'clock.
 // Drawn over the screen's content, only briefly after the dial changes a value.
 void draw_outer_ring(float fraction, uint16_t fg);
+// The outer ring cut into n equal segments, segment i in colors[i], filled
+// clockwise from 12 o'clock up to fraction. The rest of the ring is left alone.
+void draw_ring_segments(float fraction, const uint16_t *colors, int n);
 // An arc of a ring, angles in degrees clockwise from 12 o'clock.
 void draw_arc(int cx, int cy, int r_in, int r_out, float start_deg, float sweep_deg, uint16_t color);
 void draw_home_button();
