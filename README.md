@@ -226,8 +226,12 @@ development-mode app is limited to 5 users, which is plenty for your own knob.
 4. Build and upload the firmware again.
 
 Start playing something on any Spotify device and it shows up on the knob.
-The heart turns green when the song is in your Liked Songs. Likes you make in
-the Spotify app show up within about 5 minutes, or the next time the song plays.
+The heart turns green when the song is in your Liked Songs. Spotify often plays
+a song under a different ID from the one you liked, and then says it isn't
+liked. So the knob keeps its own copy of the list, in its flash, and matches
+songs by their recording code (ISRC). The first start copies the list, which
+takes a minute or two for a few thousand songs. Likes you make in the Spotify
+app show up within about 5 minutes.
 When Spotify issues a new refresh token, the knob saves it in flash, so you
 only need to log in once.
 
@@ -278,7 +282,8 @@ Without it, PC Stats shows load and memory but no temperatures.
 | Music: "Setup needed" | `secrets.h` is missing or incomplete, or you didn't re-flash after `spotify_auth.py`. |
 | Music: "Spotify login failed" | Run `spotify_auth.py` again and re-flash. |
 | Music: "Nothing playing" | Start playback on any Spotify device. Ads and private sessions also show this. |
-| Music: no heart | Your login predates the Liked Songs permission. Run `spotify_auth.py` again and re-flash. Local files can't be liked, so they never show it. Spotify also limits how often the knob may ask about Liked Songs; over that limit, new songs show no heart until Spotify allows it again. |
+| Music: no heart | Your login predates the Liked Songs permission. Run `spotify_auth.py` again and re-flash. Local files can't be liked, so they never show it. Spotify also limits how often the knob may ask it things; over that limit, a song can show no heart until Spotify allows it again. |
+| Music: empty heart on a liked song | The knob is still copying your Liked Songs (the first minute or two after its first start), or you liked the song in the last 5 minutes. |
 | Discord: "Not set up" | Fill in `discord.json`. |
 | Discord: "Check Discord" | Accept the authorize pop-up in the Discord app. |
 | Discord: "Access denied" | You declined the pop-up. Restart the agent to be asked again. |
@@ -295,7 +300,7 @@ firmware/KnobHub/          Arduino sketch
   src/drivers/             display + backlight, SH8601 panel, dial (from Espressif / Waveshare)
   src/ui/                  framebuffer, drawing helpers, text fitting
   src/screens/             one file per app: home, music, pc, mixer, voice, notification, settings
-  src/services/            Spotify client, serial link to the PC, saved settings
+  src/services/            Spotify client and its copy of Liked Songs, serial link to the PC, saved settings
 pc_agent/                  Windows companion
   pc_agent.py              the agent: stats, mixer, lock screen, Discord, serial link
   discord_rpc.py           minimal Discord local-RPC client
