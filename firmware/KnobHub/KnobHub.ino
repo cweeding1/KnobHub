@@ -19,7 +19,7 @@
 // The screen dims and turns off when idle; the first touch or turn only wakes it.
 // A short animation plays on boot.
 //
-// PC Stats, Mixer and Discord come from pc_agent.py over USB serial.
+// PC Stats, Mixer and Discord come from the PC agent (pc_agent/) over USB serial.
 #include <Arduino.h>
 #include <Wire.h>
 #include <Preferences.h>

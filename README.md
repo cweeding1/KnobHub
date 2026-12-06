@@ -16,7 +16,7 @@ your PC:
 - **Settings**: brightness, auto-dim, screen-off timers and haptic strength.
 
 Music connects straight to Spotify over Wi-Fi. Everything else comes from a
-small Python agent on a Windows PC, over the same USB cable that powers the knob.
+small agent on a Windows PC, over the same USB cable that powers the knob.
 
 | Home | Music | PC Stats |
 |:---:|:---:|:---:|
@@ -31,7 +31,7 @@ small Python agent on a Windows PC, over the same USB cable that powers the knob
 - [Using it](#using-it)
 - [Setup](#setup)
   - [1. Flash the firmware](#1-flash-the-firmware)
-  - [2. Run the PC agent](#2-run-the-pc-agent)
+  - [2. Build and run the PC agent](#2-build-and-run-the-pc-agent)
   - [3. Spotify (optional)](#3-spotify-optional)
   - [4. Discord (optional)](#4-discord-optional)
   - [5. Temperatures (optional)](#5-temperatures-optional)
@@ -74,8 +74,8 @@ Pins used, in case you're adapting it to another board:
 
 ```
                  Wi-Fi                          USB serial (JSON lines)
-  Spotify Web API <────> Knob (ESP32-S3) <────────────────> pc_agent.py (Windows)
-                                                             ├─ CPU/GPU/RAM/network (psutil, PDH)
+  Spotify Web API <────> Knob (ESP32-S3) <────────────────> knobhub-agent (Windows)
+                                                             ├─ CPU/GPU/RAM/network (Windows APIs)
                                                              ├─ temperatures (LibreHardwareMonitor)
                                                              ├─ volume mixer (Windows Core Audio)
                                                              ├─ lock screen (WTS session events)
@@ -85,9 +85,11 @@ Pins used, in case you're adapting it to another board:
 - **Firmware** (`firmware/KnobHub/`) is an Arduino sketch: `KnobHub.ino` plus
   one file per app in `src/screens/`. It draws each frame into a PSRAM framebuffer and pushes it to
   the panel over QSPI DMA.
-- **The PC agent** finds the knob by its USB ID, about 10 times a second. It
-  sends stats, mixer and Discord state, and takes volume, mute and Discord
-  commands back. It reconnects by itself when the knob is unplugged or reflashed.
+- **The PC agent** (`pc_agent/`) is a small Rust program with no window. It
+  finds the knob by its USB ID, sends it stats, mixer and Discord state, and
+  takes volume, mute and Discord commands back. It reconnects by itself when
+  the knob is unplugged or reflashed. Between messages it sleeps, so it takes
+  about 3 MB of memory and a fraction of a percent of one CPU core.
 
 Without the agent, Music and Settings still work, and the PC apps show
 "Plug into your PC".
@@ -173,46 +175,48 @@ Music will just say "Setup needed" until you do step 3.
 > If the PC agent is running, **stop it before uploading**. It holds the COM
 > port open.
 
-### 2. Run the PC agent
+### 2. Build and run the PC agent
 
 The agent is Windows-only, because it uses Windows audio, lock-screen and
-performance APIs. It's tested with Python 3.13.
+graphics APIs. It's written in Rust, so building it takes the Rust toolchain:
+install it from [rustup.rs](https://rustup.rs). The installer also offers to
+set up Microsoft's C++ build tools, which Rust needs on Windows.
 
 ```
 cd pc_agent
-py -m pip install --user -r requirements.txt
-py pc_agent.py
+cargo build --release
+target\release\knobhub-agent.exe
 ```
 
-The agent logs to `pc_agent.log` next to the script. Look for
-`connected to knob on COMx` there.
+The build puts two programs in `pc_agent\target\release\`:
 
-**Run it in the background.** `pythonw.exe` runs it without a console window:
+| Program | What it is |
+|---|---|
+| `knobhub-agent.exe` | The agent. It runs in the background, with no window. |
+| `knobhub.exe` | A command-line tool, for [screenshots](#screenshots) and the [Spotify login](#3-spotify-optional). |
 
-```
-pythonw pc_agent.py
-```
+The agent logs to `pc_agent.log`. Look for `connected to knob on COMx` there.
+Only one copy runs at a time: a second one notes that in the log and stops.
 
-Start it from inside the `pc_agent` folder, or give the full path to
-`pc_agent.py`. It imports `discord_rpc.py` from the same folder. Don't add
-Python's `-P` flag, which stops that import working.
+**Where it keeps its files.** The log, `discord.json`, the Discord token and
+`screenshots\` are all in the `pc_agent` folder. If you copy the two programs
+somewhere else, they use the folder they're in.
 
 **Start it with Windows.** Press Win+R, run `shell:startup`, and create a
-shortcut in that folder:
+shortcut in that folder to
+`C:\path\to\KnobHub\pc_agent\target\release\knobhub-agent.exe`.
 
-- **Target:** `"C:\path\to\pythonw.exe" "C:\path\to\KnobHub\pc_agent\pc_agent.py"`
-- **Start in:** `C:\path\to\KnobHub\pc_agent`
-
-To find `pythonw.exe`, run
-`py -c "import sys, os; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))"`.
-
-**Stop it**, for example before flashing. Either end the `pythonw.exe` process
-in Task Manager, or run this in PowerShell:
+**Stop it**, for example before flashing, or before building it again
+(Windows can't replace a program that's running). Either end
+`knobhub-agent.exe` in Task Manager, or run this in PowerShell:
 
 ```powershell
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*pc_agent.py*' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Stop-Process -Name knobhub-agent
 ```
+
+**See what it sends.** Start the agent with the environment variable
+`KNOBHUB_DEBUG` set to anything, and the log also gets every message to and
+from the knob.
 
 ### 3. Spotify (optional)
 
@@ -227,13 +231,16 @@ development-mode app is limited to 5 users, which is plenty for your own knob.
 2. In `firmware/KnobHub/`, copy `secrets.example.h` to `secrets.h` and fill in:
    - your **Wi-Fi** name and password (2.4 GHz only, as the ESP32 can't use 5 GHz)
    - the app's **Client ID** and **Client Secret**
-3. Run the one-time login. A browser opens; log in and approve.
+3. Run the one-time login, from the `pc_agent` folder (build it first, as in
+   step 2). A browser opens; log in and approve.
 
    ```
-   py tools/spotify_auth.py
+   target\release\knobhub spotify-login
    ```
 
-   This writes `SPOTIFY_REFRESH_TOKEN` into `secrets.h`.
+   This writes `SPOTIFY_REFRESH_TOKEN` into `secrets.h`. If you moved the
+   programs out of the repo, say where the file is:
+   `knobhub spotify-login C:\path\to\secrets.h`.
 4. Build and upload the firmware again.
 
 Start playing something on any Spotify device and it shows up on the knob.
@@ -285,12 +292,14 @@ Without it, PC Stats shows load and memory but no temperatures.
 
 ## Screenshots
 
-With the agent running and the knob plugged in:
+With the agent running and the knob plugged in, from the `pc_agent` folder:
 
 ```
-py tools/screenshot.py          saved as screenshots/knob-<date>-<time>.png
-py tools/screenshot.py music    saved as screenshots/music.png
+target\release\knobhub screenshot          saved as screenshots\knob-<date>-<time>.png
+target\release\knobhub screenshot music    saved as screenshots\music.png
 ```
+
+The command prints where it saved the picture.
 
 The knob sends its actual frame over USB, so screenshots come out sharp,
 with no camera glare. They're round PNGs, transparent outside the screen, and
@@ -304,12 +313,13 @@ The pictures at the top of this page were taken this way. They're kept in
 | Problem | Fix |
 |---|---|
 | Upload fails or the port is busy | Stop the PC agent first. Make sure you're on the ESP32-S3 port, not the CH340: flip the USB-C plug. |
-| PC apps say "Plug into your PC" | Check the agent is running and `pc_agent.log` shows `connected to knob`. Only one program can hold the port at a time, so close any serial monitor. |
+| PC apps say "Plug into your PC" | Check the agent is running (`knobhub-agent.exe` in Task Manager) and `pc_agent.log` shows `connected to knob`. Only one program can hold the port at a time, so close any serial monitor. |
+| `cargo build` fails with "Access is denied" | The agent is still running, so Windows won't replace it. Stop it first. |
 | Screen is black after flashing | Turn the dial or touch it, as it may just be asleep. Check *Settings → Brightness*. |
-| Music: "Setup needed" | `secrets.h` is missing or incomplete, or you didn't re-flash after `spotify_auth.py`. |
-| Music: "Spotify login failed" | Run `spotify_auth.py` again and re-flash. |
+| Music: "Setup needed" | `secrets.h` is missing or incomplete, or you didn't re-flash after `knobhub spotify-login`. |
+| Music: "Spotify login failed" | Run `knobhub spotify-login` again and re-flash. |
 | Music: "Nothing playing" | Start playback on any Spotify device. Ads and private sessions also show this. |
-| Music: no heart | Your login predates the Liked Songs permission. Run `spotify_auth.py` again and re-flash. Local files can't be liked, so they never show it. Spotify also limits how often the knob may ask it things; over that limit, a song can show no heart until Spotify allows it again. |
+| Music: no heart | Your login predates the Liked Songs permission. Run `knobhub spotify-login` again and re-flash. Local files can't be liked, so they never show it. Spotify also limits how often the knob may ask it things; over that limit, a song can show no heart until Spotify allows it again. |
 | Music: empty heart on a liked song | The knob is still copying your Liked Songs (the first minute or two after its first start), or you liked the song in the last 5 minutes. |
 | Discord: "Not set up" | Fill in `discord.json`. |
 | Discord: "Check Discord" | Accept the authorize pop-up in the Discord app. |
@@ -328,16 +338,28 @@ firmware/KnobHub/          Arduino sketch
   src/ui/                  framebuffer, drawing helpers, text fitting
   src/screens/             one file per app: home, music, pc, mixer, voice, notification, settings
   src/services/            Spotify client and its copy of Liked Songs, serial link to the PC, saved settings
-pc_agent/                  Windows companion
-  pc_agent.py              the agent: stats, mixer, lock screen, Discord, serial link
-  discord_rpc.py           minimal Discord local-RPC client
+pc_agent/                  Windows companion, in Rust
+  Cargo.toml               the two programs and what they're built from
   discord.example.json     template for discord.json
-  requirements.txt         Python packages
-tools/
-  spotify_auth.py          one-time Spotify login that fills in the refresh token
-  screenshot.py            saves a PNG of the knob's screen (through the agent)
+  src/main.rs              knobhub-agent.exe: the background agent
+  src/bin/knobhub.rs       knobhub.exe: the command-line tool
+  src/agent.rs             the agent's main loop: what goes to the knob, and when
+  src/link.rs              serial link to the knob
+  src/stats.rs, gpu.rs     CPU, RAM, network and GPU readings
+  src/temps.rs             temperatures from LibreHardwareMonitor
+  src/mixer.rs             volume mixer
+  src/lock.rs              lock screen
+  src/discord.rs           minimal Discord local-RPC client
+  src/avatars.rs           Discord members' pictures, shrunk for the knob
+  src/shots.rs             saves a PNG of the knob's screen
+  src/cli.rs               the tool's commands: screenshot and spotify-login
+  src/http.rs, ovl.rs,     helpers: HTTPS, waiting on the serial port and Discord
+      log.rs, paths.rs     without polling, the log file, where files are kept
 docs/images/               the screenshots shown in this README
 ```
+
+`cargo test`, in `pc_agent`, runs the agent's tests. They read this PC's own
+stats and mixer, and stand in for the knob, Discord and LibreHardwareMonitor.
 
 Arduino only compiles subfolders inside a sketch's `src/` folder. That's why
 the firmware code lives there.

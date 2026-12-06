@@ -1,5 +1,5 @@
 #pragma once
-// Everything pc_agent.py sends over USB serial, plus the commands sent back.
+// Everything the PC agent sends over USB serial, plus the commands sent back.
 // Only touched from loop(), so no locking.
 #include <Arduino.h>
 
@@ -28,7 +28,7 @@ struct VoiceUser {
     bool speaking, muted, deaf;
 };
 
-#define AVATAR_SIZE 32   // must match AVATAR_SIZE in pc_agent.py
+#define AVATAR_SIZE 32   // must match SIZE in pc_agent/src/avatars.rs
 
 enum VoiceStatus { VOICE_STARTING, VOICE_NO_CONFIG, VOICE_NO_DISCORD, VOICE_APPROVE, VOICE_DENIED, VOICE_ERROR, VOICE_OK };
 

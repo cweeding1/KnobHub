@@ -160,7 +160,7 @@ static TokenResult refresh_access_token()
     access_token = doc["access_token"].as<String>();
     token_expires_at = millis() + (doc["expires_in"] | 3600) * 1000UL - 60000;
     // Spotify sometimes rotates the refresh token. Keep the newest one, tagged
-    // with the token from secrets.h so re-running spotify_auth.py still wins.
+    // with the token from secrets.h so logging in again (knobhub spotify-login) still wins.
     if (doc["refresh_token"].is<const char *>()) {
         refresh_token = doc["refresh_token"].as<String>();
         prefs.putString("rt", refresh_token);
@@ -429,7 +429,7 @@ static void check_saved()
         int code = api("GET", path, &body);
         JsonDocument doc;
         if (code == 200 && !deserializeJson(doc, body) && doc[0].is<bool>()) saved = doc[0].as<bool>();
-        // 403: the login predates the library permission; run spotify_auth.py again.
+        // 403: the login predates the library permission; run knobhub spotify-login again.
         else if (code == 400 || code == 403) can_save = false;
         else return retry_saved();
     }

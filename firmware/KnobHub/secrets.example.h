@@ -10,5 +10,5 @@
 #define SPOTIFY_CLIENT_ID     ""
 #define SPOTIFY_CLIENT_SECRET ""
 
-// Written by tools/spotify_auth.py. Leave empty.
+// Written by `knobhub spotify-login` (see the README). Leave empty.
 #define SPOTIFY_REFRESH_TOKEN ""

@@ -6,8 +6,6 @@ discord_token.json
 # Agent output
 pc_agent.log
 screenshots/
-__pycache__/
-*.pyc
 
 # Build output
 build/
