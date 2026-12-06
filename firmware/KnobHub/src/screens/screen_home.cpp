@@ -88,6 +88,8 @@ static AppInfo info(App app)
     }
 }
 
+uint16_t home_app_color(App a) { return info(a).accent; }
+
 static void draw_small_tile(int cx, App app)
 {
     canvas->fillCircle(cx, TILE_Y, SMALL_R, COL_TILE);

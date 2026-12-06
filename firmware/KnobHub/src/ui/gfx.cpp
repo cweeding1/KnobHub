@@ -178,6 +178,17 @@ void draw_outer_ring(float fraction, uint16_t fg)
     for (int i = 0; i < ring_count; i++) fb[ring[i].index] = ring[i].angle < limit ? fg : COL_RING_BG;
 }
 
+void draw_ring_segments(float fraction, const uint16_t *colors, int n)
+{
+    const uint32_t gap = 65536 * 2 / 360;   // 2 degrees between segments
+    uint32_t limit = (uint32_t)(constrain(fraction, 0.0f, 1.0f) * 65535);
+    for (int i = 0; i < ring_count; i++) {
+        uint32_t a = ring[i].angle;
+        int seg = a * n / 65536;
+        if (a < limit && a - seg * 65536 / n >= gap) fb[ring[i].index] = colors[seg];
+    }
+}
+
 void draw_arc(int cx, int cy, int r_in, int r_out, float start_deg, float sweep_deg, uint16_t color)
 {
     if (sweep_deg <= 0) return;

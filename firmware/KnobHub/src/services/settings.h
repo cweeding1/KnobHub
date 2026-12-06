@@ -9,6 +9,8 @@ enum Haptics { HAPTICS_OFF, HAPTICS_LIGHT, HAPTICS_STRONG };
 void settings_begin();
 // Writes changes to flash a couple of seconds after the last one. Call often from loop().
 void settings_save_if_needed();
+// Writes any changes to flash right away, e.g. before restarting.
+void settings_save_now();
 
 // Percent, seconds (0 = never), 0/1 or a Haptics value, depending on the setting.
 int setting(Setting s);

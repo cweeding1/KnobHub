@@ -12,10 +12,12 @@
 // Discord:   your current voice channel, who's in it and who's talking.
 //            Dial picks mute / leave / deafen in the bottom bar, tap the bar to
 //            do it. Swipe up / down scrolls long member lists.
-// Settings:  brightness, auto-dim, haptics. Dial = change value, tap sides /
-//            swipe = next setting, tap middle = flip on/off settings.
+// Settings:  brightness, auto-dim, haptics, restart. Dial = change value, tap
+//            sides / swipe = next setting, tap middle = flip on/off settings.
+//            The last page restarts the knob (tap twice).
 // Discord notifications pop up over any screen; tap to dismiss.
 // The screen dims and turns off when idle; the first touch or turn only wakes it.
+// A short animation plays on boot.
 //
 // PC Stats, Mixer and Discord come from pc_agent.py over USB serial.
 #include <Arduino.h>
@@ -48,6 +50,7 @@
 #define ICON_SHOW_MS      700
 #define NOTIFICATION_MS   6000
 #define LEAVE_CONFIRM_MS  3000
+#define RESTART_CONFIRM_MS 3000
 #define DIM_PREVIEW_MS    1500
 #define FADE_UP_MS        150  // time for a full 0-100% brightness change
 #define FADE_DOWN_MS      800
@@ -111,14 +114,15 @@ static int home_selected;
 static char mixer_id[40] = "master";   // selected mixer session, by id so it survives reordering
 static int voice_first;                // first visible Discord member
 static VoiceAction voice_action;       // shown in the Discord action bar
-static int settings_page;              // a Setting
+static int settings_page;              // a Setting, or SETTINGS_PAGE_RESTART
 static bool dirty = true;              // force a redraw on the next loop
 
-static uint32_t volume_until, icon_until, notification_until, leave_armed_until;
+static uint32_t volume_until, icon_until, notification_until, leave_armed_until, restart_armed_until;
 static UiIcon icon;
 
 static bool notifying()   { return (int32_t)(millis() - notification_until) < 0; }
 static bool leave_armed() { return (int32_t)(millis() - leave_armed_until) < 0; }
+static bool restart_armed() { return (int32_t)(millis() - restart_armed_until) < 0; }
 
 // ---------- Backlight ----------
 
@@ -248,6 +252,7 @@ static void handle_dial(int delta)
         dirty = true;
         break;
     case APP_SETTINGS: {
+        if (settings_page == SETTINGS_PAGE_RESTART) break;
         Setting s = (Setting)settings_page;
         volume_until = millis() + VOLUME_SHOW_MS;   // the value's ring, even at a limit
         if (!setting_change(s, delta)) break;
@@ -259,6 +264,15 @@ static void handle_dial(int delta)
     case APP_PC:
         break;
     }
+}
+
+// Saves the settings and reboots, as if the knob had been unplugged.
+static void restart()
+{
+    settings_save_now();
+    buzz(HAPTIC_DOUBLE);
+    delay(300);   // let the buzz finish
+    ESP.restart();
 }
 
 // x, y is where the finger went down; dx, dy is how far it moved.
@@ -356,9 +370,14 @@ static void handle_gesture(int x, int y, int dx, int dy, bool tap, bool swipe)
         break;
     }
     case APP_SETTINGS:
-        if (go_next) settings_page = (settings_page + 1) % SETTING_COUNT;
-        else if (go_prev) settings_page = (settings_page + SETTING_COUNT - 1) % SETTING_COUNT;
-        else if (tap && setting_is_toggle((Setting)settings_page)) setting_cycle((Setting)settings_page);
+        if (go_next || go_prev) {
+            settings_page = (settings_page + (go_next ? 1 : SETTINGS_PAGES - 1)) % SETTINGS_PAGES;
+            restart_armed_until = millis();
+        } else if (tap && settings_page == SETTINGS_PAGE_RESTART) {
+            // Restarting drops Wi-Fi and the PC link, so it takes a second tap to confirm.
+            if (restart_armed()) restart();
+            restart_armed_until = millis() + RESTART_CONFIRM_MS;
+        } else if (tap && setting_is_toggle((Setting)settings_page)) setting_cycle((Setting)settings_page);
         else break;
         dirty = true;
         buzz();
@@ -400,6 +419,24 @@ static void poll_touch()
 
 // ---------- Arduino entry points ----------
 
+// Plays the boot animation, with a click as the ring passes each app's colour.
+static void play_splash()
+{
+    display_set_backlight(setting(SET_BRIGHTNESS) / 100.0f);
+    int clicks = 0;
+    uint32_t start = millis();
+    for (uint32_t t = 0; t < SPLASH_MS; t = millis() - start) {
+        int passed = (int)(splash_sweep(t) * HOME_APP_COUNT);
+        if (passed > clicks) {
+            clicks = passed;
+            buzz();
+        }
+        splash_render(t);
+        gfx_push();
+        pc_poll();   // keep the serial buffer from overflowing meanwhile
+    }
+}
+
 void setup()
 {
     // Avatar messages are ~3 KB and arrive while the screen may be redrawing,
@@ -428,7 +465,8 @@ void setup()
 
     display_init();
     gfx_begin();
-    spotify_begin();
+    spotify_begin();   // Wi-Fi joins while the splash plays
+    play_splash();
 }
 
 void loop()
@@ -510,9 +548,14 @@ void loop()
     }
 
     case APP_SETTINGS:
-        redraw |= gauge != last_gauge;
-        if (redraw) settings_render(settings_page, gauge);
+    {
+        static bool last_armed;
+        bool armed = restart_armed();
+        redraw |= gauge != last_gauge || armed != last_armed;
+        last_armed = armed;
+        if (redraw) settings_render(settings_page, gauge, armed);
         break;
+    }
     }
     last_gauge = gauge;
     last_stats_version = p.stats_version;

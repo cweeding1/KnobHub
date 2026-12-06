@@ -61,6 +61,12 @@ void settings_begin()
 void settings_save_if_needed()
 {
     if (!unsaved || millis() - changed_at < SAVE_DELAY_MS) return;
+    settings_save_now();
+}
+
+void settings_save_now()
+{
+    if (!unsaved) return;
     for (int s = 0; s < SETTING_COUNT; s++)
         prefs.putShort(DEFS[s].key, setting((Setting)s));
     unsaved = false;
