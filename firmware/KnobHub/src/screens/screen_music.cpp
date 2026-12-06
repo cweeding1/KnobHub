@@ -148,7 +148,7 @@ void music_render(const UiOverlay &overlay)
     switch (s.status) {
     case SP_NEED_SETUP:      draw_message("Setup needed", "See README: Spotify"); break;
     case SP_WIFI_CONNECTING: draw_message("Connecting", "Joining Wi-Fi..."); break;
-    case SP_AUTH_FAILED:     draw_message("Spotify login failed", "Run spotify_auth.py again"); break;
+    case SP_AUTH_FAILED:     draw_message("Spotify login failed", "Run knobhub spotify-login"); break;
     case SP_NO_PLAYER:       draw_message("Nothing playing", "Start Spotify on any device"); break;
     case SP_OK: {
         uint32_t progress = s.progress_ms + (s.playing ? millis() - s.progress_at : 0);

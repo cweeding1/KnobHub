@@ -1,0 +1,53 @@
+[package]
+name = "knobhub-agent"
+version = "0.1.0"
+edition = "2021"
+description = "Links the KnobHub knob to a Windows PC over USB serial"
+license = "MIT"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+png = "0.17"
+serde_json = "1"
+windows-registry = "0.5"
+
+[dependencies.windows]
+version = "0.61"
+features = [
+    "Wdk_Graphics_Direct3D",
+    "Win32_Devices_Communication",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinHttp",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# The tests stand in for the Discord app, which takes a pipe server.
+[dev-dependencies.windows]
+version = "0.61"
+features = ["Win32_System_Pipes"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
