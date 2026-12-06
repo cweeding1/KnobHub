@@ -1,5 +1,9 @@
 # KnobHub
 
+<p align="center">
+  <img src="docs/images/startup.png" width="200" alt="The KnobHub startup screen: the name inside a ring in each app's colour">
+</p>
+
 A desk dashboard for the **Waveshare ESP32-S3 Knob Touch LCD 1.8**: a round
 touchscreen inside a clicky rotary dial. KnobHub turns it into a small hub for
 your PC:
@@ -14,6 +18,12 @@ your PC:
 Music connects straight to Spotify over Wi-Fi. Everything else comes from a
 small Python agent on a Windows PC, over the same USB cable that powers the knob.
 
+| Home | Music | PC Stats |
+|:---:|:---:|:---:|
+| <img src="docs/images/home.png" width="220" alt="Home: a carousel of apps with Discord selected"> | <img src="docs/images/music.png" width="220" alt="Music: a song playing over its album art"> | <img src="docs/images/pc-stats.png" width="220" alt="PC Stats: CPU and GPU load, RAM, VRAM and network speed"> |
+| **Mixer** | **Discord** | **Settings** |
+| <img src="docs/images/mixer.png" width="220" alt="Mixer: master volume at 70"> | <img src="docs/images/discord.png" width="220" alt="Discord: a voice channel with one member talking, one muted and one deafened"> | <img src="docs/images/settings.png" width="220" alt="Settings: brightness at 100%"> |
+
 ## Contents
 
 - [Hardware](#hardware)
@@ -25,6 +35,7 @@ small Python agent on a Windows PC, over the same USB cable that powers the knob
   - [3. Spotify (optional)](#3-spotify-optional)
   - [4. Discord (optional)](#4-discord-optional)
   - [5. Temperatures (optional)](#5-temperatures-optional)
+- [Screenshots](#screenshots)
 - [Troubleshooting](#troubleshooting)
 - [Project layout](#project-layout)
 - [Serial protocol](#serial-protocol)
@@ -272,6 +283,22 @@ CPU and GPU temperatures come from
 
 Without it, PC Stats shows load and memory but no temperatures.
 
+## Screenshots
+
+With the agent running and the knob plugged in:
+
+```
+py tools/screenshot.py          saved as screenshots/knob-<date>-<time>.png
+py tools/screenshot.py music    saved as screenshots/music.png
+```
+
+The knob sends its actual frame over USB, so screenshots come out sharp,
+with no camera glare. They're round PNGs, transparent outside the screen, and
+they ignore the current brightness. `screenshots/` is gitignored.
+
+The pictures at the top of this page were taken this way. They're kept in
+`docs/images/`.
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -308,6 +335,8 @@ pc_agent/                  Windows companion
   requirements.txt         Python packages
 tools/
   spotify_auth.py          one-time Spotify login that fills in the refresh token
+  screenshot.py            saves a PNG of the knob's screen (through the agent)
+docs/images/               the screenshots shown in this README
 ```
 
 Arduino only compiles subfolders inside a sketch's `src/` folder. That's why
@@ -327,6 +356,7 @@ one JSON object per line.
 | `voice` | on change, and every 3 s | `st` (status), `ch`, `g` (channel, server), `sm`/`sd` (your mute/deafen), `u`: `[{id, n, s, m, d}]` |
 | `avatar` | once per member | `id`, `px` (base64 32×32 RGB565) |
 | `notify` | as they arrive | `title`, `body` |
+| `shot` | on request | none: asks for a screenshot |
 
 **Knob to PC.** Each command's `cmd` field gives its type:
 
@@ -337,6 +367,7 @@ one JSON object per line.
 | `leave` | (none) |
 | `dmute` | `m` (0/1): your Discord mute |
 | `ddeaf` | `d` (0/1): your Discord deafen |
+| `shot` | `w`, `h`, `i`, `n`, `px`: screenshot chunk `i` of `n`, base64 little-endian RGB565 rows |
 
 ## Credits and license
 

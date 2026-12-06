@@ -1,5 +1,6 @@
 #include "pc_link.h"
 #include "../ui/text.h"
+#include "../ui/gfx.h"
 #include <ArduinoJson.h>
 #include "mbedtls/base64.h"
 
@@ -7,6 +8,7 @@
 #define HOLD_MS          1500   // local mixer changes win over the PC's copy this long
 #define VOLUME_SEND_MS   60     // at most one volume command per this interval
 #define AVATAR_SLOTS     MAX_VOICE_USERS
+#define SHOT_CHUNK       3072   // framebuffer bytes per screenshot line (4096 in base64)
 
 static PcLink state;
 static uint32_t last_message_at;
@@ -170,6 +172,23 @@ const uint16_t *pc_avatar(const char *user_id)
     return slot->px;
 }
 
+// Sends the last drawn frame: raw little-endian RGB565, top row first, as
+// base64 lines. It's what the panel shows, minus the backlight level.
+static void send_screenshot()
+{
+    static uint8_t b64[SHOT_CHUNK / 3 * 4 + 1];
+    const size_t total = LCD_W * LCD_H * sizeof(uint16_t);
+    const uint8_t *px = (const uint8_t *)fb;
+    const int n = (total + SHOT_CHUNK - 1) / SHOT_CHUNK;
+    for (int i = 0; i < n; i++) {
+        size_t len = min((size_t)SHOT_CHUNK, total - i * SHOT_CHUNK), out = 0;
+        mbedtls_base64_encode(b64, sizeof(b64), &out, px + i * SHOT_CHUNK, len);
+        Serial.printf("{\"cmd\":\"shot\",\"w\":%d,\"h\":%d,\"i\":%d,\"n\":%d,\"px\":\"", LCD_W, LCD_H, i, n);
+        Serial.write(b64, out);
+        Serial.print("\"}\n");
+    }
+}
+
 static void parse_line()
 {
     JsonDocument doc;
@@ -180,6 +199,7 @@ static void parse_line()
     else if (!strcmp(type, "voice"))  parse_voice(doc);
     else if (!strcmp(type, "avatar")) parse_avatar(doc);
     else if (!strcmp(type, "notify")) parse_notification(doc);
+    else if (!strcmp(type, "shot"))   send_screenshot();
     else return;
     last_message_at = millis();
     have_message = true;

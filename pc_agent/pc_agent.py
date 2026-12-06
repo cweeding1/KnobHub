@@ -9,6 +9,9 @@ Sends one JSON line per message to the knob:
   avatar  a Discord member's picture                       (once per member)
 and receives volume/mute/leave and Discord mute/deafen commands back from the knob.
 
+Also takes screenshots of the knob's screen for tools/screenshot.py, which
+asks for one over a localhost socket; they're saved in screenshots/.
+
 Run it with pythonw.exe for no console window; it logs to pc_agent.log.
 Finds the knob by its USB ID and reconnects whenever it is plugged back in.
 
@@ -53,8 +56,11 @@ AVATAR_SIZE = 32   # must match AVATAR_SIZE in firmware/KnobHub/src/services/pc_
 GB = 1024 ** 3
 TICK = 0.1
 RESEND_S = 3   # resend mixer/voice this often even without changes
+SHOT_PORT = 47800   # must match PORT in tools/screenshot.py
+SHOT_TIMEOUT_S = 5
 
 HERE = pathlib.Path(__file__).resolve().parent
+SHOT_DIR = HERE.parent / "screenshots"
 logging.basicConfig(filename=HERE / "pc_agent.log", level=logging.INFO,
                     format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("agent")
@@ -319,6 +325,7 @@ class Link:
         self.buf = b""
         self.last_try = 0
         self.sent_avatars = set()   # what the knob has, reset when it reconnects
+        self.pending = []           # commands read while capturing a screenshot
 
     def connected(self):
         if self.port is None and time.monotonic() - self.last_try > 1:
@@ -338,6 +345,7 @@ class Link:
         self.port = None
         self.buf = b""
         self.sent_avatars.clear()
+        self.pending.clear()
 
     def send(self, msg):
         if not self.connected():
@@ -349,10 +357,7 @@ class Link:
             self._drop()
             return False
 
-    def commands(self):
-        """Commands the knob sent; other output (debug logs) is ignored."""
-        if not self.connected():
-            return []
+    def _read_commands(self):
         try:
             self.buf += self.port.read(self.port.in_waiting or 1)
         except (serial.SerialException, OSError):
@@ -369,6 +374,90 @@ class Link:
                     pass
         return out
 
+    def commands(self):
+        """Commands the knob sent; other output (debug logs) is ignored."""
+        if not self.connected():
+            return []
+        out, self.pending = self.pending + self._read_commands(), []
+        return out
+
+    def capture(self):
+        """Asks the knob for its screen. Returns (width, height, RGB565 bytes) or None.
+        Reads continuously meanwhile: the knob drops output the PC doesn't take."""
+        if not self.send({"t": "shot"}):
+            return None
+        chunks, damaged = {}, False
+        deadline = time.monotonic() + SHOT_TIMEOUT_S
+        while time.monotonic() < deadline and self.port:
+            for cmd in self._read_commands():
+                if cmd.get("cmd") != "shot":
+                    self.pending.append(cmd)
+                    continue
+                # A line can arrive with characters missing. That costs this
+                # screenshot, not the agent. Read on to the frame's last line all
+                # the same, so the rest of it isn't taken for the next screenshot.
+                try:
+                    i, n, w, h = (int(cmd[k]) for k in ("i", "n", "w", "h"))
+                    chunks[i] = base64.b64decode(cmd["px"])
+                except (KeyError, TypeError, ValueError):   # bad base64 is a ValueError
+                    damaged = True
+                    continue
+                if i < n - 1:
+                    continue
+                raw = b"".join(chunks.get(k, b"") for k in range(n))
+                return (w, h, raw) if not damaged and len(raw) == w * h * 2 else None
+        return None
+
+
+# ---------- Screenshots ----------
+
+def save_screenshot(w, h, raw, name):
+    """Saves the frame as a round PNG, transparent outside the screen."""
+    pixels = struct.unpack(f"<{w * h}H", raw)
+    r2 = (w / 2) ** 2
+    data = []
+    for i, p in enumerate(pixels):
+        y, x = divmod(i, w)
+        dx, dy = x + 0.5 - w / 2, y + 0.5 - h / 2
+        if dx * dx + dy * dy > r2:
+            data.append((0, 0, 0, 0))
+        else:
+            data.append(((p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31, 255))
+    img = Image.new("RGBA", (w, h))
+    img.putdata(data)
+    SHOT_DIR.mkdir(exist_ok=True)
+    name = re.sub(r"[^\w-]", "", name) or time.strftime("knob-%Y%m%d-%H%M%S")
+    path = SHOT_DIR / f"{name}.png"
+    img.save(path)
+    return path
+
+
+class ShotServer:
+    """Takes screenshot requests from tools/screenshot.py on localhost. The main
+    loop does the capture, since it owns the serial port."""
+
+    def __init__(self):
+        self.requests = queue.Queue()   # (name, reply queue)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        try:
+            server = socket.create_server(("127.0.0.1", SHOT_PORT))
+        except OSError as e:
+            log.warning("screenshots unavailable: %s", e)
+            return
+        while True:
+            conn, _ = server.accept()
+            with conn:
+                try:
+                    conn.settimeout(2)
+                    name = conn.recv(256).decode(errors="ignore").strip()
+                    reply = queue.Queue()
+                    self.requests.put((name, reply))
+                    conn.sendall(reply.get(timeout=SHOT_TIMEOUT_S + 10).encode())
+                except (OSError, queue.Empty):
+                    pass
+
 
 # ---------- Main loop ----------
 
@@ -380,6 +469,7 @@ def main():
     link = Link()
     avatars = Avatars()
     lock = LockWatcher()
+    shots = ShotServer()
 
     host = socket.gethostname()
     psutil.cpu_percent()
@@ -461,6 +551,17 @@ def main():
         while not notifications.empty():
             title, body = notifications.get()
             link.send({"t": "notify", "title": title[:80], "body": body[:200]})
+
+        while not shots.requests.empty():
+            name, reply = shots.requests.get()
+            frame = link.capture()
+            if frame:
+                path = save_screenshot(*frame, name)
+                log.info("saved screenshot %s", path)
+                reply.put(f"saved {path}")
+            else:
+                log.warning("screenshot %s failed: nothing from the knob, or it arrived damaged", name)
+                reply.put("error: no screenshot from the knob, or it arrived damaged (is it plugged in?)")
 
 
 if __name__ == "__main__":
